@@ -20,11 +20,17 @@
 
 package com.mysql.cj.jdbc;
 
+import java.sql.ClientInfoStatus;
 import java.sql.Connection;
 import java.sql.SQLClientInfoException;
 import java.sql.SQLException;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Properties;
 import java.util.stream.Collectors;
+
+import com.mysql.cj.Messages;
+import com.mysql.cj.exceptions.MysqlErrorNumbers;
 
 /**
  * An implementation of ClientInfoProvider that exposes the client info as a comment prepended to all statements issued by the driver.
@@ -60,6 +66,15 @@ public class CommentClientInfoProvider implements ClientInfoProvider {
 
     @Override
     public synchronized void setClientInfo(Connection conn, Properties properties) throws SQLClientInfoException {
+        if (properties != null) {
+            Map<String, ClientInfoStatus> failedProperties = new HashMap<>();
+            properties.forEach((k, v) -> {
+                if (!isValidCommentText(String.valueOf(k)) || !isValidCommentText(String.valueOf(v))) {
+                    failedProperties.put(String.valueOf(k), ClientInfoStatus.REASON_VALUE_INVALID);
+                }
+            });
+            checkFailedProperties(failedProperties);
+        }
         this.clientInfo = new Properties();
         if (properties != null) {
             this.clientInfo.putAll(properties);
@@ -69,12 +84,36 @@ public class CommentClientInfoProvider implements ClientInfoProvider {
 
     @Override
     public synchronized void setClientInfo(Connection conn, String name, String value) throws SQLClientInfoException {
+        if (!isValidCommentText(name) || !isValidCommentText(value)) {
+            Map<String, ClientInfoStatus> failedProperties = new HashMap<>();
+            failedProperties.put(name, ClientInfoStatus.REASON_VALUE_INVALID);
+            checkFailedProperties(failedProperties);
+        }
         if (value == null) {
             this.clientInfo.remove(name);
         } else {
             this.clientInfo.setProperty(name, value);
         }
         setComment(conn);
+    }
+
+    /**
+     * Client info is embedded in a statement comment, so its text must not contain the comment terminator.
+     *
+     * @param text
+     *            client info name or value
+     * @return true if the text can be safely embedded in a statement comment
+     */
+    private static boolean isValidCommentText(String text) {
+        return text == null || !text.contains("*/");
+    }
+
+    private static void checkFailedProperties(Map<String, ClientInfoStatus> failedProperties) throws SQLClientInfoException {
+        if (!failedProperties.isEmpty()) {
+            throw new SQLClientInfoException(
+                    Messages.getString("CommentClientInfoProvider.InvalidClientInfo", new Object[] { String.join(", ", failedProperties.keySet()) }),
+                    MysqlErrorNumbers.SQLSTATE_CONNJ_ILLEGAL_ARGUMENT, failedProperties);
+        }
     }
 
     private synchronized void setComment(Connection conn) throws SQLClientInfoException {
