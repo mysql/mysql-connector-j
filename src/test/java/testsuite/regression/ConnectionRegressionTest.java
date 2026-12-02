@@ -62,6 +62,7 @@ import java.nio.charset.Charset;
 import java.security.Security;
 import java.security.cert.CertificateException;
 import java.sql.CallableStatement;
+import java.sql.ClientInfoStatus;
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.DriverManager;
@@ -12114,6 +12115,58 @@ public class ConnectionRegressionTest extends BaseTestCase {
             testConn.setClientInfo(null);
             clientInfoOut = testConn.getClientInfo();
             assertTrue(clientInfoOut.isEmpty());
+        }
+    }
+
+    /**
+     * Tests that CommentClientInfoProvider rejects client info names and values containing the star-slash comment terminator. Otherwise the terminator ends
+     * the statement comment the client info is embedded in and the remainder of the value runs as SQL in place of the application's statement.
+     *
+     * @throws Exception
+     */
+    @Test
+    void testClientInfoCommentTerminator() throws Exception {
+        final String clientInfoKey = "ClientUser";
+        final String injectedValue = "x */ SELECT 'injected' AS who; -- ";
+
+        Properties props = new Properties();
+        props.setProperty(PropertyKey.clientInfoProvider.getKeyName(), CommentClientInfoProvider.class.getName());
+        try (Connection testConn = getConnectionWithProps(props)) {
+            // Single client info property.
+            SQLClientInfoException ex = assertThrows(SQLClientInfoException.class, () -> {
+                testConn.setClientInfo(clientInfoKey, injectedValue);
+                return null;
+            });
+            assertEquals(ClientInfoStatus.REASON_VALUE_INVALID, ex.getFailedProperties().get(clientInfoKey));
+            assertTrue(testConn.getClientInfo().isEmpty());
+
+            // Client info property name.
+            ex = assertThrows(SQLClientInfoException.class, () -> {
+                testConn.setClientInfo(injectedValue, "value");
+                return null;
+            });
+            assertEquals(ClientInfoStatus.REASON_VALUE_INVALID, ex.getFailedProperties().get(injectedValue));
+            assertTrue(testConn.getClientInfo().isEmpty());
+
+            // Multiple client info properties, none is set.
+            Properties clientInfoIn = new Properties();
+            clientInfoIn.setProperty("ApplicationName", "testClientInfoCommentTerminator");
+            clientInfoIn.setProperty(clientInfoKey, injectedValue);
+            ex = assertThrows(SQLClientInfoException.class, () -> {
+                testConn.setClientInfo(clientInfoIn);
+                return null;
+            });
+            assertEquals(1, ex.getFailedProperties().size());
+            assertEquals(ClientInfoStatus.REASON_VALUE_INVALID, ex.getFailedProperties().get(clientInfoKey));
+            assertTrue(testConn.getClientInfo().isEmpty());
+
+            // Values with other comment-like characters are fine and the application's statement is the one executed.
+            testConn.setClientInfo(clientInfoKey, "user*name/with/*slashes -- and dashes");
+            assertEquals("user*name/with/*slashes -- and dashes", testConn.getClientInfo(clientInfoKey));
+            try (Statement testStmt = testConn.createStatement(); ResultSet testRs = testStmt.executeQuery("SELECT 'legit' AS who")) {
+                assertTrue(testRs.next());
+                assertEquals("legit", testRs.getString(1));
+            }
         }
     }
 
