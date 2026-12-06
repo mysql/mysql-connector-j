@@ -393,6 +393,13 @@ public class StringValueEncoder extends AbstractValueEncoder {
                 case '"': /* Better safe than sorry */
                 case '\032': /* This gives problems on Win32 */
                     return true; // no need to scan more
+                case '\u00a5':
+                case '\u20a9':
+                    // These may be encoded as backslash (0x5c) in the connection encoding, let escapeString() check and handle them.
+                    if (this.charsetEncoder != null) {
+                        return true;
+                    }
+                    break;
             }
         }
         return false;
