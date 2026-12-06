@@ -490,6 +490,42 @@ public class CharsetRegressionTest extends BaseTestCase {
     }
 
     /**
+     * Tests fix for SQL injection via a parameter containing a character that is encoded as backslash (0x5c) in the connection encoding, such as U+00A5 with
+     * SJIS or EUC-JP, but no other character that requires escaping. The 0x5c byte escaped the closing quote of the literal and the following parameter was
+     * interpreted as SQL.
+     *
+     * @throws Exception
+     */
+    @Test
+    public void testBackslashEncodedCharEscaping() throws Exception {
+        Properties props = new Properties();
+        props.setProperty(PropertyKey.sslMode.getKeyName(), SslMode.DISABLED.name());
+        props.setProperty(PropertyKey.allowPublicKeyRetrieval.getKeyName(), "true");
+
+        for (String enc : new String[] { "SJIS", "WINDOWS-31J", "EUC-JP" }) {
+            try {
+                if ("\u00a5".getBytes(enc)[0] != '\\') {
+                    continue; // JVM doesn't encode U+00A5 as backslash in this encoding.
+                }
+            } catch (UnsupportedEncodingException e) {
+                continue; // JVM doesn't support this encoding.
+            }
+            props.setProperty(PropertyKey.characterEncoding.getKeyName(), enc);
+
+            try (Connection testConn = getConnectionWithProps(props)) {
+                PreparedStatement testPstmt = testConn.prepareStatement("SELECT ?, ?");
+                testPstmt.setString(1, "\u00a5");
+                testPstmt.setString(2, " OR 1=1 #");
+                this.rs = testPstmt.executeQuery();
+                assertEquals(2, this.rs.getMetaData().getColumnCount(), enc);
+                assertTrue(this.rs.next(), enc);
+                assertEquals(" OR 1=1 #", this.rs.getString(2), enc);
+                assertFalse(this.rs.next(), enc);
+            }
+        }
+    }
+
+    /**
      * Tests character conversion bug.
      *
      * @throws Exception
