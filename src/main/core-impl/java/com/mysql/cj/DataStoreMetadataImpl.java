@@ -20,12 +20,13 @@
 
 package com.mysql.cj;
 
+import java.util.Arrays;
 import java.util.List;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import com.mysql.cj.result.LongValueFactory;
-import com.mysql.cj.xdevapi.ExprUnparser;
+import com.mysql.cj.util.StringUtils;
 
 public class DataStoreMetadataImpl implements DataStoreMetadata {
 
@@ -37,36 +38,30 @@ public class DataStoreMetadataImpl implements DataStoreMetadata {
 
     @Override
     public boolean schemaExists(String schemaName) {
-        StringBuilder stmt = new StringBuilder("select count(*) from information_schema.schemata where schema_name = '");
-        // TODO: verify quoting rules
-        stmt.append(schemaName.replaceAll("'", "\\'"));
-        stmt.append("'");
+        String stmt = "select count(*) from information_schema.schemata where schema_name = ?";
 
         Function<com.mysql.cj.result.Row, Long> rowToLong = r -> r.getValue(0, new LongValueFactory(this.session.getPropertySet()));
-        List<Long> counters = this.session.query(this.session.getMessageBuilder().buildSqlStatement(stmt.toString()), null, rowToLong, Collectors.toList());
+        List<Long> counters = this.session.query(this.session.getMessageBuilder().buildSqlStatement(stmt, Arrays.<Object>asList(schemaName)), null, rowToLong,
+                Collectors.toList());
         return 1 == counters.get(0);
     }
 
     @Override
     public boolean tableExists(String schemaName, String tableName) {
-        StringBuilder stmt = new StringBuilder("select count(*) from information_schema.tables where table_schema = '");
-        // TODO: verify quoting rules
-        stmt.append(schemaName.replaceAll("'", "\\'"));
-        stmt.append("' and table_name = '");
-        stmt.append(tableName.replaceAll("'", "\\'"));
-        stmt.append("'");
+        String stmt = "select count(*) from information_schema.tables where table_schema = ? and table_name = ?";
 
         Function<com.mysql.cj.result.Row, Long> rowToLong = r -> r.getValue(0, new LongValueFactory(this.session.getPropertySet()));
-        List<Long> counters = this.session.query(this.session.getMessageBuilder().buildSqlStatement(stmt.toString()), null, rowToLong, Collectors.toList());
+        List<Long> counters = this.session.query(this.session.getMessageBuilder().buildSqlStatement(stmt, Arrays.<Object>asList(schemaName, tableName)), null,
+                rowToLong, Collectors.toList());
         return 1 == counters.get(0);
     }
 
     @Override
     public long getTableRowCount(String schemaName, String tableName) {
         StringBuilder stmt = new StringBuilder("select count(*) from ");
-        stmt.append(ExprUnparser.quoteIdentifier(schemaName));
+        stmt.append(StringUtils.quoteIdentifier(schemaName, true));
         stmt.append(".");
-        stmt.append(ExprUnparser.quoteIdentifier(tableName));
+        stmt.append(StringUtils.quoteIdentifier(tableName, true));
 
         Function<com.mysql.cj.result.Row, Long> rowToLong = r -> r.getValue(0, new LongValueFactory(this.session.getPropertySet()));
         List<Long> counters = this.session.query(this.session.getMessageBuilder().buildSqlStatement(stmt.toString()), null, rowToLong, Collectors.toList());

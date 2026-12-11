@@ -74,10 +74,6 @@ public class SchemaImpl implements Schema {
 
     @Override
     public DbObjectStatus existsInDatabase() {
-        StringBuilder stmt = new StringBuilder("select count(*) from information_schema.schemata where schema_name = '");
-        // TODO: verify quoting rules
-        stmt.append(this.name.replaceAll("'", "\\'"));
-        stmt.append("'");
         return this.mysqlxSession.getDataStoreMetadata().schemaExists(this.name) ? DbObjectStatus.EXISTS : DbObjectStatus.NOT_EXISTS;
     }
 
