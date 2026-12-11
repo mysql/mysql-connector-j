@@ -125,6 +125,39 @@ public class SchemaTest extends DevApiBaseTestCase {
     }
 
     @Test
+    public void testExistsInDatabaseWithQuoteInName() {
+        // Schema, table and collection names reach the existence lookups as values, so a quote in a name must not take effect as SQL.
+        assertEquals(DbObjectStatus.NOT_EXISTS, this.session.getSchema("no_such_schema' OR schema_name = '" + getTestDatabase()).existsInDatabase());
+        assertEquals(DbObjectStatus.NOT_EXISTS, this.session.getSchema("no_such_schema\\").existsInDatabase());
+
+        String collName = "testExistsInDatabaseWithQuoteInName";
+        String quotedCollName = "testExists'InDatabase'WithQuoteInName";
+        try {
+            dropCollection(collName);
+            dropCollection(quotedCollName);
+            this.schema.createCollection(collName);
+            Collection quotedColl = this.schema.createCollection(quotedCollName);
+
+            assertEquals(DbObjectStatus.NOT_EXISTS, this.schema.getCollection("no_such_collection' OR table_name = '" + collName).existsInDatabase());
+            assertEquals(DbObjectStatus.NOT_EXISTS, this.schema.getTable("no_such_table' OR table_name = '" + collName).existsInDatabase());
+            assertEquals(DbObjectStatus.NOT_EXISTS, this.schema.getTable("no_such_table\\").existsInDatabase());
+            assertEquals(DbObjectStatus.NOT_EXISTS,
+                    this.session.getSchema("no_such_schema' OR table_schema = '" + getTestDatabase()).getTable(collName).existsInDatabase());
+
+            // Table.count() takes the same route through a statement built from the names.
+            assertThrows(XProtocolError.class, () -> this.schema.getTable(collName + " WHERE 1 = 0").count());
+
+            // A quote is also legal in a name, so names that contain one must still resolve.
+            assertEquals(DbObjectStatus.EXISTS, quotedColl.existsInDatabase());
+            assertEquals(DbObjectStatus.EXISTS, this.schema.getTable(quotedCollName).existsInDatabase());
+            assertEquals(0, this.schema.getTable(quotedCollName).count());
+        } finally {
+            dropCollection(collName);
+            dropCollection(quotedCollName);
+        }
+    }
+
+    @Test
     public void testCreateCollection() {
         String collName = "testCreateCollection";
         try {
