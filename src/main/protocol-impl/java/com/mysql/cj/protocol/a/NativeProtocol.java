@@ -656,14 +656,19 @@ public class NativeProtocol extends AbstractProtocol<NativePacketPayload> implem
 
         if (timeoutMillis != 0) {
             try {
-                oldTimeout = this.socketConnection.getMysqlSocket().getSoTimeout();
-                this.socketConnection.getMysqlSocket().setSoTimeout(timeoutMillis);
+                Socket socket = this.socketConnection.getMysqlSocket();
+                if (socket == null) {
+                    throw new IOException(Messages.getString("SocketConnection.1"));
+                }
+                oldTimeout = socket.getSoTimeout();
+                socket.setSoTimeout(timeoutMillis);
             } catch (IOException e) {
                 throw ExceptionFactory.createCommunicationsException(this.propertySet, this.serverSession, getPacketSentTimeHolder(),
                         getPacketReceivedTimeHolder(), e, getExceptionInterceptor());
             }
         }
 
+        Throwable pendingException = null;
         try {
             checkForOutstandingStreamingData();
 
@@ -713,19 +718,31 @@ public class NativeProtocol extends AbstractProtocol<NativePacketPayload> implem
             return returnPacket;
         } catch (IOException ioEx) {
             this.serverSession.preserveOldTransactionState();
-            throw ExceptionFactory.createCommunicationsException(this.propertySet, this.serverSession, getPacketSentTimeHolder(), getPacketReceivedTimeHolder(),
-                    ioEx, getExceptionInterceptor());
+            CJCommunicationsException commEx = ExceptionFactory.createCommunicationsException(this.propertySet, this.serverSession,
+                    getPacketSentTimeHolder(), getPacketReceivedTimeHolder(), ioEx, getExceptionInterceptor());
+            pendingException = commEx;
+            throw commEx;
         } catch (CJException e) {
             this.serverSession.preserveOldTransactionState();
+            pendingException = e;
             throw e;
-
+        } catch (Throwable t) {
+            pendingException = t;
+            throw t;
         } finally {
             if (timeoutMillis != 0) {
                 try {
-                    this.socketConnection.getMysqlSocket().setSoTimeout(oldTimeout);
+                    Socket socket = this.socketConnection.getMysqlSocket();
+                    if (socket != null && !socket.isClosed()) {
+                        socket.setSoTimeout(oldTimeout);
+                    }
                 } catch (IOException e) {
-                    throw ExceptionFactory.createCommunicationsException(this.propertySet, this.serverSession, getPacketSentTimeHolder(),
-                            getPacketReceivedTimeHolder(), e, getExceptionInterceptor());
+                    if (pendingException != null) {
+                        pendingException.addSuppressed(e);
+                    } else {
+                        throw ExceptionFactory.createCommunicationsException(this.propertySet, this.serverSession, getPacketSentTimeHolder(),
+                                getPacketReceivedTimeHolder(), e, getExceptionInterceptor());
+                    }
                 }
             }
         }

@@ -140,6 +140,7 @@ import com.mysql.cj.conf.PropertyDefinitions.ZeroDatetimeBehavior;
 import com.mysql.cj.conf.PropertyKey;
 import com.mysql.cj.conf.PropertySet;
 import com.mysql.cj.conf.url.ReplicationConnectionUrl;
+import com.mysql.cj.exceptions.CJCommunicationsException;
 import com.mysql.cj.exceptions.ClosedOnExpiredPasswordException;
 import com.mysql.cj.exceptions.ExceptionFactory;
 import com.mysql.cj.exceptions.ExceptionInterceptor;
@@ -208,6 +209,11 @@ import com.mysql.cj.protocol.a.authentication.CachingSha2PasswordPlugin;
 import com.mysql.cj.protocol.a.authentication.MysqlNativePasswordPlugin;
 import com.mysql.cj.protocol.a.authentication.MysqlOldPasswordPlugin;
 import com.mysql.cj.protocol.a.authentication.Sha256PasswordPlugin;
+import com.mysql.cj.telemetry.NoopTelemetryScope;
+import com.mysql.cj.telemetry.TelemetryHandler;
+import com.mysql.cj.telemetry.TelemetryScope;
+import com.mysql.cj.telemetry.TelemetrySpan;
+import com.mysql.cj.telemetry.TelemetrySpanName;
 import com.mysql.cj.util.LogUtils;
 import com.mysql.cj.util.StringUtils;
 import com.mysql.cj.util.TimeUtil;
@@ -12660,6 +12666,56 @@ public class ConnectionRegressionTest extends BaseTestCase {
         } finally {
             DriverManager.setLoginTimeout(originalLoginTimeout);
         }
+    }
+
+    /**
+     * Tests fix for Bug#122366, NativeProtocol.sendCommand() throws NPE when restoring socket timeout after socket cleanup.
+     *
+     * @throws Exception
+     */
+    @Test
+    public void testBug122366() throws Exception {
+        try (Connection testConn = getNewConnection()) {
+            JdbcConnection jdbcConn = testConn.unwrap(JdbcConnection.class);
+            this.stmt.execute("KILL CONNECTION " + jdbcConn.getId());
+            assertThrows(CommunicationsException.class, () -> {
+                jdbcConn.pingInternal(true, 1000);
+                return null;
+            });
+        }
+
+        AtomicReference<Throwable> recordedError = new AtomicReference<>();
+        try (Connection testConn = getNewConnection()) {
+            JdbcConnection jdbcConn = testConn.unwrap(JdbcConnection.class);
+            jdbcConn.getSession().setTelemetryHandler(new TelemetryHandler() {
+
+                @Override
+                public TelemetrySpan startSpan(TelemetrySpanName spanName, Object... args) {
+                    return new TelemetrySpan() {
+
+                        @Override
+                        public TelemetryScope makeCurrent() {
+                            return NoopTelemetryScope.getInstance();
+                        }
+
+                        @Override
+                        public void setError(Throwable cause) {
+                            if (spanName == TelemetrySpanName.PING) {
+                                recordedError.set(cause);
+                            }
+                        }
+
+                    };
+                }
+
+            });
+            this.stmt.execute("KILL CONNECTION " + jdbcConn.getId());
+            assertFalse(testConn.isValid(1));
+        }
+
+        assertNotNull(recordedError.get());
+        assertTrue(recordedError.get() instanceof CJCommunicationsException,
+                "Expected CJCommunicationsException but got: " + recordedError.get());
     }
 
 }
